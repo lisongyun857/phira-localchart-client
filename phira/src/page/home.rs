@@ -602,13 +602,18 @@ impl Page for HomePage {
                     index += 1;
                 }
                 let path = charts[index].local_path.clone();
-                let dir = prpr::dir::Dir::new(format!("{}/{}", dir::charts()?, path))?;
-                self.board_last = Some(path);
-                self.board_task = Some(Task::new(async move {
-                    let info: ChartInfo = serde_yaml::from_reader(dir.open("info.yml")?)?;
-                    let bytes = dir.read(info.illustration)?;
-                    Ok(Some(image::load_from_memory(&bytes)?))
-                }));
+                // 谱面条目可能不是目录（例如本地谱面缓存的 zip），此时跳过展示而不是让首页报错
+                if let Ok(dir) = prpr::dir::Dir::new(format!("{}/{}", dir::charts()?, path)) {
+                    self.board_last = Some(path);
+                    self.board_task = Some(Task::new(async move {
+                        let info: ChartInfo = serde_yaml::from_reader(dir.open("info.yml")?)?;
+                        let bytes = dir.read(info.illustration)?;
+                        Ok(Some(image::load_from_memory(&bytes)?))
+                    }));
+                } else {
+                    self.board_last = Some(path);
+                    self.board_task = Some(Task::new(async move { Ok(None) }));
+                }
             }
         }
         if let Some(task) = &mut self.board_task {

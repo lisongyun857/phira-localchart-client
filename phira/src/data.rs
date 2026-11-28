@@ -1,6 +1,6 @@
 use crate::{
     client::{Character, Chart, LocalCollection, Ptr, User},
-    dir,
+    dir, local_chart,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -208,7 +208,11 @@ impl Data {
         });
 
         let charts = dir::charts()?;
-        self.charts.retain(|it| Path::new(&format!("{}/{}", charts, it.local_path)).exists());
+        self.charts.retain(|it| {
+            // 本地谱面缓存（custom/local-*.zip）不是谱面目录，不进入谱面列表
+            !local_chart::is_local_cache_path(&it.local_path)
+                && Path::new(&format!("{}/{}", charts, it.local_path)).exists()
+        });
         let occurred: HashSet<_> = self.charts.iter().map(|it| it.local_path.clone()).collect();
         for entry in std::fs::read_dir(dir::custom_charts()?)? {
             let entry = entry?;
@@ -216,6 +220,9 @@ impl Data {
             let filename = filename.to_str().unwrap();
             let filename = format!("custom/{filename}");
             let path = entry.path();
+            if local_chart::is_local_cache_path(&filename) {
+                continue;
+            }
             if occurred.contains(&filename) {
                 self.import_scan_retry.remove(&filename);
                 continue;

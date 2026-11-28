@@ -60,6 +60,17 @@ pub fn local_file_name(hash: &str) -> String {
     format!("custom/local-{hash}.zip")
 }
 
+/// 是否为本地谱面缓存（`custom/local-<hash>.zip`）。
+///
+/// 这类文件只在联机房间内使用，不能作为普通谱面参与主界面/谱面列表展示，
+/// 否则会因缓存是 zip 文件而非目录导致 `Dir::new` 失败。
+pub fn is_local_cache_path(path: &str) -> bool {
+    let Some(name) = path.strip_prefix("custom/") else {
+        return false;
+    };
+    name.starts_with("local-") && name.ends_with(".zip")
+}
+
 async fn parse_resp<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
     let status = resp.status();
     let text = resp.text().await.context("读取谱面服务响应失败")?;
