@@ -1,0 +1,88 @@
+name: Android Build
+
+# 自建谱面服务客户端：校验代码可编译，并交叉编译 Android arm64 动态库。
+# APK 外壳（Java Activity + Gradle）不在官方仓库中，后续单独补充。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Cargo check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libwayland-dev libglib2.0-dev libgtk-3-dev
+
+      - name: Toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-check
+
+      - name: Check
+        run: cargo check --locked -p phira -p phira-main --no-default-features
+
+  android:
+    name: Android arm64 library
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Configure cross-compilation
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          {
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+            echo "CC_aarch64-linux-android=$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+            echo "CXX_aarch64-linux-android=$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
+            echo "AR_aarch64-linux-android=$TOOLCHAIN/bin/llvm-ar"
+          } >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-aarch64
+
+      - name: Build
+        run: cargo build --locked -p phira --no-default-features --target aarch64-linux-android
+
+      - name: Upload library
+        uses: actions/upload-artifact@v4
+        with:
+          name: libphira-android-arm64
+          path: target/aarch64-linux-android/debug/libphira.so
+          if-no-files-found: error

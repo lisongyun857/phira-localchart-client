@@ -14,6 +14,7 @@ pub mod deeplink;
 mod icons;
 mod images;
 mod login;
+mod local_chart;
 mod mp;
 mod page;
 mod popup;
@@ -226,6 +227,7 @@ async fn the_main() -> Result<()> {
         .map_err(anyhow::Error::new)
         .and_then(|s| Ok(serde_json::from_str(&s)?))
         .unwrap_or_default();
+    local_chart::clean_expired_cache();
     data.init().await?;
     set_data(data);
     sync_data();

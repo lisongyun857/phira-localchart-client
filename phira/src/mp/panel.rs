@@ -1,6 +1,7 @@
 use crate::{
     client::{Chart, Ptr, UserManager},
     dir, get_data,
+    local_chart,
     mp::L10N_LOCAL,
     scene::{Downloading, SongScene, RECORD_ID},
 };
@@ -94,6 +95,11 @@ pub struct MPPanel {
     // true for request_start, false for ready
     download_next: bool,
 
+    local_upload_task: Option<Task<Result<local_chart::ChartMeta>>>,
+    local_download_task: Option<Task<Result<String>>>,
+    /// 本地谱面缓存路径（custom/local-<hash>.zip）
+    local_chart_path: Option<String>,
+
     chart_id: Option<i32>,
     game_start_consumed: bool,
     need_upload: bool,
@@ -150,6 +156,10 @@ impl MPPanel {
             downloading: None,
             download_next: false,
 
+            local_upload_task: None,
+            local_download_task: None,
+            local_chart_path: None,
+
             chart_id: None,
             game_start_consumed: false,
             need_upload: false,
@@ -177,6 +187,8 @@ impl MPPanel {
             || self.create_room_task.is_some()
             || self.chat_task.is_some()
             || self.download_task.is_some()
+            || self.local_upload_task.is_some()
+            || self.local_download_task.is_some()
             || self.task.is_some()
             || self.scene_task.is_some()
     }
@@ -222,6 +234,39 @@ impl MPPanel {
         }));
     }
 
+    /// 房主点击本地谱面：上传到谱面服务并让房间选中它
+    pub fn upload_local_chart(&mut self, local_path: String, name: String) {
+        let Some(client) = &self.client else {
+            show_message(mtl!("local-chart-not-in-room")).error();
+            return;
+        };
+        if self.has_task() {
+            return;
+        }
+        if !client.blocking_is_host().unwrap_or(false) {
+            show_message(mtl!("select-chart-host-only")).error();
+            return;
+        }
+        if !matches!(client.blocking_room_state(), Some(RoomState::SelectChart(_))) {
+            show_message(mtl!("select-chart-not-now")).error();
+            return;
+        }
+        let Some(room_id) = client.blocking_room_id() else {
+            show_message(mtl!("local-chart-no-room")).error();
+            return;
+        };
+        let room_id = room_id.to_string();
+        let client = Arc::clone(client);
+        self.local_upload_task = Some(Task::new(async move {
+            let meta = local_chart::upload(&local_path, &name, &room_id).await?;
+            client
+                .select_chart(local_chart::LOCAL_CHART_ID)
+                .await
+                .with_context(|| mtl!("select-chart-failed"))?;
+            Ok(meta)
+        }));
+    }
+
     fn request_start(&mut self) {
         if matches!(self.client.as_ref().unwrap().blocking_room_state().unwrap(), RoomState::SelectChart(None)) {
             show_message(mtl!("request-start-no-chart")).error();
@@ -233,7 +278,21 @@ impl MPPanel {
     fn check_download(&mut self, next: bool) {
         let id = self.chart_id.unwrap();
         self.download_next = next;
-        self.download_task = Some(Task::new(async move { Ptr::new(id).fetch().await }));
+        if id == local_chart::LOCAL_CHART_ID {
+            let Some(room_id) = self.client.as_ref().and_then(|it| it.blocking_room_id()) else {
+                show_message(mtl!("local-chart-no-room")).error();
+                return;
+            };
+            let room_id = room_id.to_string();
+            self.local_download_task = Some(Task::new(async move {
+                let Some(meta) = local_chart::room_chart(&room_id).await? else {
+                    return Err(anyhow!(mtl!("local-chart-room-empty")));
+                };
+                local_chart::download_and_cache(&meta.hash).await
+            }));
+        } else {
+            self.download_task = Some(Task::new(async move { Ptr::new(id).fetch().await }));
+        }
     }
 
     fn post_download(&mut self) {
@@ -474,16 +533,40 @@ impl MPPanel {
                     RECORD_ID.store(-1, Ordering::Relaxed);
                     self.need_upload = true;
                     self.entered = false;
-                    self.scene_task = SongScene::global_launch(
-                        Some(id),
-                        &format!("download/{id}"),
-                        Mods::default(),
-                        GameMode::NoRetry,
-                        self.client.as_ref().map(Arc::clone),
-                        None,
-                        None,
-                        false,
-                    )?;
+                    let client = self.client.as_ref().map(Arc::clone);
+                    if id == local_chart::LOCAL_CHART_ID {
+                        match self.local_chart_path.clone() {
+                            Some(path) => {
+                                self.scene_task = SongScene::global_launch(
+                                    None,
+                                    &path,
+                                    Mods::default(),
+                                    GameMode::NoRetry,
+                                    client,
+                                    None,
+                                    None,
+                                    false,
+                                )?;
+                            }
+                            None => {
+                                // 没有本地谱面缓存：直接放弃本局，避免卡在开局
+                                if let Some(client) = client {
+                                    self.task = Some(Task::new(async move { client.abort().await }));
+                                }
+                            }
+                        }
+                    } else {
+                        self.scene_task = SongScene::global_launch(
+                            Some(id),
+                            &format!("download/{id}"),
+                            Mods::default(),
+                            GameMode::NoRetry,
+                            client,
+                            None,
+                            None,
+                            false,
+                        )?;
+                    }
                 }
             } else {
                 self.game_start_consumed = false;
@@ -551,6 +634,33 @@ impl MPPanel {
                     }
                 }
                 self.download_task = None;
+            }
+        }
+        if let Some(task) = &mut self.local_upload_task {
+            if let Some(res) = task.take() {
+                match res {
+                    Ok(meta) => {
+                        show_message(mtl!("local-chart-uploaded", "name" => meta.name)).ok();
+                    }
+                    Err(err) => {
+                        show_error(err.context(mtl!("local-chart-upload-failed")));
+                    }
+                }
+                self.local_upload_task = None;
+            }
+        }
+        if let Some(task) = &mut self.local_download_task {
+            if let Some(res) = task.take() {
+                match res {
+                    Ok(path) => {
+                        self.local_chart_path = Some(path);
+                        self.post_download();
+                    }
+                    Err(err) => {
+                        show_error(err.context(mtl!("download-failed")));
+                    }
+                }
+                self.local_download_task = None;
             }
         }
         if let Some(dl) = &mut self.downloading {

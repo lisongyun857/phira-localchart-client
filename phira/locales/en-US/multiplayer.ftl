@@ -60,6 +60,12 @@ select-chart-local = You can only select online charts.
 select-chart-failed = Failed to select chart.
 select-chart-not-now = You can't select chart now.
 
+local-chart-uploaded = Uploaded local chart "{ $name }". Waiting for other players to download.
+local-chart-upload-failed = Failed to upload local chart.
+local-chart-no-room = You are not in a room.
+local-chart-room-empty = The room has no local chart uploaded.
+local-chart-not-in-room = Connect to multiplayer first.
+
 msg-create-room = `{ $user }` created the room.
 msg-join-room = `{ $user }` joined the room.
 msg-leave-room = `{ $user }` left the room.

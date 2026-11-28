@@ -60,6 +60,12 @@ select-chart-local = 不能选择本地谱面
 select-chart-failed = 选择谱面失败
 select-chart-not-now = 你现在不能选择谱面
 
+local-chart-uploaded = 已上传本地谱面「{ $name }」，等待房间其他玩家下载
+local-chart-upload-failed = 上传本地谱面失败
+local-chart-no-room = 你当前不在房间中
+local-chart-room-empty = 房间尚未上传本地谱面
+local-chart-not-in-room = 请先连接多人游戏
+
 msg-create-room = `{ $user }` 创建了房间
 msg-join-room = `{ $user }` 加入了房间
 msg-leave-room = `{ $user }` 离开了房间

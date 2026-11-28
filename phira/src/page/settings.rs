@@ -419,6 +419,7 @@ struct GeneralList {
     server_status_btn: DRectButton,
     mp_btn: DRectButton,
     mp_addr_btn: DRectButton,
+    local_chart_api_btn: DRectButton,
     #[cfg(not(target_env = "ohos"))]
     lowq_btn: DRectButton,
     prefer_reduced_motion_btn: DRectButton,
@@ -454,6 +455,7 @@ impl GeneralList {
             server_status_btn: DRectButton::new(),
             mp_btn: DRectButton::new(),
             mp_addr_btn: DRectButton::new(),
+            local_chart_api_btn: DRectButton::new(),
             #[cfg(not(target_env = "ohos"))]
             lowq_btn: DRectButton::new(),
             prefer_reduced_motion_btn: DRectButton::new(),
@@ -536,6 +538,13 @@ impl GeneralList {
             request_input("mp_addr", InputBox::new().default_text(&config.mp_address));
             return Ok(Some(true));
         }
+        if self.local_chart_api_btn.touch(touch, t) {
+            request_input(
+                "local_chart_api",
+                InputBox::new().default_text(&crate::local_chart::api_base().unwrap_or_default()),
+            );
+            return Ok(Some(true));
+        }
         #[cfg(not(target_env = "ohos"))]
         if self.lowq_btn.touch(touch, t) {
             config.sample_count = if config.sample_count == 1 { 2 } else { 1 };
@@ -588,6 +597,18 @@ impl GeneralList {
                     data.anys_gateway = text.trim_end_matches('/').to_string();
                     return Ok(true);
                 }
+            } else if id == "local_chart_api" {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    data.local_chart_api = None;
+                    return Ok(true);
+                }
+                if let Err(err) = Url::parse(trimmed) {
+                    show_error(anyhow::Error::new(err).context(tl!("item-local-chart-api-invalid")));
+                    return Ok(false);
+                }
+                data.local_chart_api = Some(trimmed.trim_end_matches('/').to_string());
+                return Ok(true);
             } else {
                 return_input(id, text);
             }
@@ -651,6 +672,11 @@ impl GeneralList {
         item! {
             render_title(ui, tl!("item-mp-addr"), Some(tl!("item-mp-addr-sub")));
             self.mp_addr_btn.render_text(ui, rr, t, &config.mp_address, 0.4, false);
+        }
+        item! {
+            render_title(ui, tl!("item-local-chart-api"), Some(tl!("item-local-chart-api-sub")));
+            let api = crate::local_chart::api_base().unwrap_or_default();
+            self.local_chart_api_btn.render_text(ui, rr, t, &api, 0.4, false);
         }
         item! {
             render_title(ui, tl!("item-prefer-reduced-motion"), Some(tl!("item-prefer-reduced-motion-sub")));

@@ -1,0 +1,8 @@
+node_modules/
+log/
+data/
+local-charts/
+runtime-config.json
+*.log
+.DS_Store
+Thumbs.db

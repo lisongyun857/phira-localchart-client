@@ -137,6 +137,10 @@ pub struct Data {
     #[serde(default = "default_anys_gateway")]
     pub anys_gateway: String,
 
+    /// 自建谱面服务地址；`None` 或空串时使用默认地址
+    #[serde(default)]
+    pub local_chart_api: Option<String>,
+
     pub prefer_reduced_motion: bool,
 
     #[serde(default, rename = "collections")]

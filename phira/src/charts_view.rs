@@ -246,11 +246,13 @@ impl ChartsView {
                                 if panel.in_room() {
                                     if let Some(id) = chart.info.id {
                                         panel.select_chart(id);
-                                        panel.show(rt);
+                                    } else if let Some(path) = chart.local_path.clone() {
+                                        panel.upload_local_chart(path, chart.info.name.clone());
                                     } else {
                                         use crate::mp::{mtl, L10N_LOCAL};
                                         show_message(mtl!("select-chart-local")).error();
                                     }
+                                    panel.show(rt);
                                     return true;
                                 }
                             }
