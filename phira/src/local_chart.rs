@@ -25,8 +25,6 @@ pub const DEFAULT_API_BASE: &str = "https://login-phira.lisongyun.top";
 pub struct ChartMeta {
     pub hash: String,
     pub name: String,
-    pub size: u64,
-    pub expires_at: u64,
 }
 
 #[derive(Deserialize)]
