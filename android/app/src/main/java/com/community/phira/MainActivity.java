@@ -23,6 +23,10 @@ import android.view.inputmethod.InputMethodManager;
 
 import android.content.Context;
 
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 
 import quad_native.QuadNative;
 
@@ -171,28 +175,68 @@ public class MainActivity extends Activity {
     private QuadSurface view;
 
     static {
-        System.loadLibrary("phira");
+        try {
+            System.loadLibrary("phira");
+        } catch (Throwable t) {
+            Log.e("Phira", "loadLibrary(phira) failed", t);
+            throw t;
+        }
+    }
+
+    /** 把崩溃信息写到 Android/data/<包名>/files/crash.log，方便取回诊断 */
+    private void logCrash(String where, Throwable t) {
+        Log.e("Phira", "crash: " + where, t);
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) {
+                dir = getFilesDir();
+            }
+            FileWriter writer = new FileWriter(new File(dir, "crash.log"), true);
+            writer.write("=== " + where + " @ " + new java.util.Date() + " ===\n");
+            StringWriter sw = new StringWriter();
+            t.printStackTrace(new PrintWriter(sw));
+            writer.write(sw.toString());
+            writer.write("\n");
+            writer.close();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        this.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable e) {
+                logCrash("uncaught:" + thread.getName(), e);
+                if (previous != null) {
+                    previous.uncaughtException(thread, e);
+                }
+            }
+        });
 
-        // 数据目录必须在游戏线程启动前注入
-        QuadNative.setDataPath(getFilesDir().getAbsolutePath());
-        QuadNative.setTempDir(getCacheDir().getAbsolutePath());
-        QuadNative.setDpi(getResources().getDisplayMetrics().densityDpi);
+        try {
+            this.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        view = new QuadSurface(this);
-        view.setKeepScreenOn(true);
-        setContentView(view);
+            // 数据目录必须在游戏线程启动前注入
+            QuadNative.setDataPath(getFilesDir().getAbsolutePath());
+            QuadNative.setTempDir(getCacheDir().getAbsolutePath());
+            QuadNative.setDpi(getResources().getDisplayMetrics().densityDpi);
 
-        QuadNative.activityOnCreate(this);
-        QuadNative.initializeEnvironment();
+            view = new QuadSurface(this);
+            view.setKeepScreenOn(true);
+            setContentView(view);
 
-        handleIntent(getIntent());
+            QuadNative.activityOnCreate(this);
+            QuadNative.initializeEnvironment();
+
+            handleIntent(getIntent());
+        } catch (Throwable t) {
+            logCrash("onCreate", t);
+            throw t;
+        }
     }
 
     @Override

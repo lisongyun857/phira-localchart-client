@@ -40,9 +40,9 @@ jobs:
         run: cargo check --locked -p phira -p phira-main --no-default-features
 
   android:
-    name: Android arm64 library
+    name: Android APK
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -67,45 +67,66 @@ jobs:
       - name: Toolchain
         run: |
           rustup toolchain install
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 
       - name: Configure cross-compilation
         run: |
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          PAGE_FLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           {
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TOOLCHAIN/bin/aarch64-linux-android24-clang"
             echo "CC_aarch64-linux-android=$TOOLCHAIN/bin/aarch64-linux-android24-clang"
             echo "CXX_aarch64-linux-android=$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
             echo "AR_aarch64-linux-android=$TOOLCHAIN/bin/llvm-ar"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=$PAGE_FLAGS"
+
+            echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$TOOLCHAIN/bin/armv7a-linux-androideabi24-clang"
+            echo "CC_armv7-linux-androideabi=$TOOLCHAIN/bin/armv7a-linux-androideabi24-clang"
+            echo "CXX_armv7-linux-androideabi=$TOOLCHAIN/bin/armv7a-linux-androideabi24-clang++"
+            echo "AR_armv7-linux-androideabi=$TOOLCHAIN/bin/llvm-ar"
+            echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS=$PAGE_FLAGS"
+
+            echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$TOOLCHAIN/bin/x86_64-linux-android24-clang"
+            echo "CC_x86_64-linux-android=$TOOLCHAIN/bin/x86_64-linux-android24-clang"
+            echo "CXX_x86_64-linux-android=$TOOLCHAIN/bin/x86_64-linux-android24-clang++"
+            echo "AR_x86_64-linux-android=$TOOLCHAIN/bin/llvm-ar"
+            echo "CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS=$PAGE_FLAGS"
           } >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android-aarch64
+          key: android-multi
 
       - name: Build
-        run: cargo build --locked -p phira --no-default-features --target aarch64-linux-android
-
-      - name: Upload library
-        uses: actions/upload-artifact@v4
-        with:
-          name: libphira-android-arm64
-          path: target/aarch64-linux-android/debug/libphira.so
-          if-no-files-found: error
+        run: |
+          set -euo pipefail
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            echo "::group::cargo build $target"
+            cargo build --locked -p phira --no-default-features --target "$target"
+            echo "::endgroup::"
+          done
 
       - name: Prepare Android project
         run: |
           set -euo pipefail
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
-          cp target/aarch64-linux-android/debug/libphira.so android/app/src/main/jniLibs/arm64-v8a/libphira.so
-          # debug 库带完整符号（90MB+），装进 APK 前先剥掉调试信息
-          "$TOOLCHAIN/bin/llvm-strip" --strip-debug android/app/src/main/jniLibs/arm64-v8a/libphira.so
-          # oboe 等 C++ 依赖若动态链接，需要随包提供
-          LIBCXX="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-          if [ -f "$LIBCXX" ]; then
-            cp "$LIBCXX" android/app/src/main/jniLibs/arm64-v8a/
-          fi
+
+          copy_abi() {
+            local target="$1" abi="$2" libdir="$3"
+            local dest="android/app/src/main/jniLibs/$abi"
+            mkdir -p "$dest"
+            cp "target/$target/debug/libphira.so" "$dest/libphira.so"
+            # debug 库带完整符号，装进 APK 前先剥掉调试信息
+            "$TOOLCHAIN/bin/llvm-strip" --strip-debug "$dest/libphira.so"
+            local libcxx="$TOOLCHAIN/sysroot/usr/lib/$libdir/libc++_shared.so"
+            if [ -f "$libcxx" ]; then
+              cp "$libcxx" "$dest/"
+            fi
+          }
+
+          copy_abi aarch64-linux-android arm64-v8a aarch64-linux-android
+          copy_abi armv7-linux-androideabi armeabi-v7a arm-linux-androideabi
+          copy_abi x86_64-linux-android x86_64 x86_64-linux-android
 
           mkdir -p android/app/src/main/assets
           cp -R assets/. android/app/src/main/assets/

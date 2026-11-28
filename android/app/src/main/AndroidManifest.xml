@@ -13,6 +13,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Phira Community"
         android:hardwareAccelerated="true"
+        android:extractNativeLibs="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
