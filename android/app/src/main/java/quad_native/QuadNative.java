@@ -21,6 +21,8 @@ public class QuadNative {
     public native static void surfaceOnCharacter(int character);
 
     // Phira 自定义
+    public native static void initializeContext(Object activity);
+    public native static void releaseContext();
     public native static void initializeEnvironment();
     public native static void prprActivityOnPause();
     public native static void prprActivityOnResume();

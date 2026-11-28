@@ -183,22 +183,35 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 把崩溃信息写到 Android/data/<包名>/files/crash.log，方便取回诊断 */
+    /** 把崩溃信息写到 crash.log，方便取回诊断 */
     private void logCrash(String where, Throwable t) {
         Log.e("Phira", "crash: " + where, t);
+        StringWriter sw = new StringWriter();
+        t.printStackTrace(new PrintWriter(sw));
+        String text = "=== " + where + " @ " + new java.util.Date()
+            + " | " + Build.MANUFACTURER + " " + Build.MODEL
+            + " | Android " + Build.VERSION.RELEASE
+            + " | " + Build.SUPPORTED_ABIS[0] + " ===\n"
+            + sw.toString() + "\n";
+        // 同时写两个位置：Android/data（标准）与 Android/media（文件管理器更常能看到）
+        File[] dirs = new File[] { getExternalFilesDir(null) };
         try {
-            File dir = getExternalFilesDir(null);
+            File[] media = getExternalMediaDirs();
+            if (media != null && media.length > 0) {
+                dirs = new File[] { getExternalFilesDir(null), media[0] };
+            }
+        } catch (Throwable ignored) {
+        }
+        for (File dir : dirs) {
             if (dir == null) {
                 dir = getFilesDir();
             }
-            FileWriter writer = new FileWriter(new File(dir, "crash.log"), true);
-            writer.write("=== " + where + " @ " + new java.util.Date() + " ===\n");
-            StringWriter sw = new StringWriter();
-            t.printStackTrace(new PrintWriter(sw));
-            writer.write(sw.toString());
-            writer.write("\n");
-            writer.close();
-        } catch (Throwable ignored) {
+            try {
+                FileWriter writer = new FileWriter(new File(dir, "crash.log"), true);
+                writer.write(text);
+                writer.close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -219,6 +232,9 @@ public class MainActivity extends Activity {
 
         try {
             this.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            // 初始化 ndk_context 与 Android TLS 证书校验（必须在其他 native 调用之前）
+            QuadNative.initializeContext(this);
 
             // 数据目录必须在游戏线程启动前注入
             QuadNative.setDataPath(getFilesDir().getAbsolutePath());
@@ -271,6 +287,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         QuadNative.activityOnDestroy();
+        QuadNative.releaseContext();
         QuadNative.prprActivityOnDestroy();
     }
 
