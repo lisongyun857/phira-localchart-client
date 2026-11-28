@@ -30,9 +30,7 @@ pub struct ChartMeta {
 #[derive(Deserialize)]
 struct ApiResp<T> {
     ok: bool,
-    #[serde(default)]
     data: Option<T>,
-    #[serde(default)]
     error: Option<String>,
 }
 
