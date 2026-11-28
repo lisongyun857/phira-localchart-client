@@ -172,6 +172,9 @@ public class MainActivity extends Activity {
     private static final String TAG = "Phira";
     private static final int EXPORT_REQUEST = 1001;
 
+    /** inputbox 的 Java 实现需要拿到当前 Activity */
+    public static MainActivity current;
+
     private QuadSurface view;
 
     static {
@@ -218,6 +221,7 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = this;
 
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
@@ -233,20 +237,33 @@ public class MainActivity extends Activity {
         try {
             this.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-            // 初始化 ndk_context 与 Android TLS 证书校验（必须在其他 native 调用之前）
+            try {
+                android.system.Os.setenv("RUST_BACKTRACE", "1", true);
+            } catch (Throwable ignored) {
+            }
+
+            // 先用 EnvUnowned 初始化 jni 的 JavaVM 单例；
+            // 否则后面 setDataPath 里的 JString::to_string() 会得到
+            // "<JNI Not Initialized>"，数据目录失效导致启动失败。
+            Log.i(TAG, "init: initializeEnvironment");
+            QuadNative.initializeEnvironment();
+
+            Log.i(TAG, "init: initializeContext");
             QuadNative.initializeContext(this);
 
             // 数据目录必须在游戏线程启动前注入
             QuadNative.setDataPath(getFilesDir().getAbsolutePath());
             QuadNative.setTempDir(getCacheDir().getAbsolutePath());
             QuadNative.setDpi(getResources().getDisplayMetrics().densityDpi);
+            Log.i(TAG, "init: dataPath=" + getFilesDir().getAbsolutePath());
 
             view = new QuadSurface(this);
             view.setKeepScreenOn(true);
             setContentView(view);
 
+            Log.i(TAG, "init: activityOnCreate");
             QuadNative.activityOnCreate(this);
-            QuadNative.initializeEnvironment();
+            Log.i(TAG, "init: done");
 
             handleIntent(getIntent());
         } catch (Throwable t) {
@@ -286,6 +303,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (current == this) {
+            current = null;
+        }
         QuadNative.activityOnDestroy();
         QuadNative.releaseContext();
         QuadNative.prprActivityOnDestroy();
