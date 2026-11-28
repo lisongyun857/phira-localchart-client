@@ -171,6 +171,7 @@ class QuadSurface
 public class MainActivity extends Activity {
     private static final String TAG = "Phira";
     private static final int EXPORT_REQUEST = 1001;
+    private static final int PICK_REQUEST = 1002;
 
     /** inputbox 的 Java 实现需要拿到当前 Activity */
     public static MainActivity current;
@@ -311,6 +312,67 @@ public class MainActivity extends Activity {
         QuadNative.prprActivityOnDestroy();
     }
 
+    /** 供 Rust 端打开网页（prpr::ext::open_url） */
+    public void openUrl(final String url) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Throwable t) {
+                    Log.e(TAG, "openUrl failed: " + url, t);
+                }
+            }
+        });
+    }
+
+    /** 供 Rust 端选择文件（prpr::scene::request_file） */
+    public void chooseFile() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(intent, PICK_REQUEST);
+                } catch (Throwable t) {
+                    Log.e(TAG, "chooseFile failed", t);
+                }
+            }
+        });
+    }
+
+    private void handlePickedFile(Uri uri) {
+        try {
+            String name = "import.bin";
+            try (android.database.Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) {
+                        String display = cursor.getString(idx);
+                        if (display != null && display.length() > 0) {
+                            name = display;
+                        }
+                    }
+                }
+            }
+            File target = new File(getCacheDir(), name.replaceAll("[^A-Za-z0-9._-]", "_"));
+            java.io.InputStream in = getContentResolver().openInputStream(uri);
+            java.io.OutputStream out = new java.io.FileOutputStream(target);
+            byte[] buffer = new byte[65536];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            in.close();
+            out.close();
+            QuadNative.setChosenFile(target.getAbsolutePath());
+        } catch (Throwable t) {
+            Log.e(TAG, "import file copy failed", t);
+        }
+    }
+
     /** 由 Rust 端通过 JNI 调用：弹出“另存为”对话框 */
     public void showExportDialog(final String filename) {
         runOnUiThread(new Runnable() {
@@ -328,6 +390,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_REQUEST) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                handlePickedFile(data.getData());
+            }
+            return;
+        }
         if (requestCode != EXPORT_REQUEST || resultCode != RESULT_OK || data == null) {
             return;
         }
