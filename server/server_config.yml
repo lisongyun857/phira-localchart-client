@@ -108,7 +108,7 @@ login:
 
   # 生成登录链接时使用的公网地址（末尾不要带 /）
   # 示例："https://phira.example.com"
-  public_url: "https://phira.lisongyun.top"
+  public_url: "https://phira.example.com"
 
   # 登录链接有效期（秒）
   # 示例：300（5 分钟）、600（10 分钟）、1800（30 分钟）
