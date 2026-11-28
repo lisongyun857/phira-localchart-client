@@ -326,6 +326,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 供 Rust 端复制文本（miniquad 的 clipboard_set 会调用 copy） */
+    public void copy(final String text) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("text", text));
+            }
+        });
+    }
+
     public void setFullScreen(final boolean fullscreen) {
         runOnUiThread(new Runnable() {
             @Override
