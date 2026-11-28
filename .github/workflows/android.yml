@@ -61,7 +61,7 @@ jobs:
             exit 1
           fi
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" --install "ndk;27.2.12479018"
+          "$SDKMANAGER" --install "ndk;27.2.12479018" "platforms;android-34" "build-tools;34.0.0"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
       - name: Toolchain
@@ -91,4 +91,37 @@ jobs:
         with:
           name: libphira-android-arm64
           path: target/aarch64-linux-android/debug/libphira.so
+          if-no-files-found: error
+
+      - name: Prepare Android project
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/debug/libphira.so android/app/src/main/jniLibs/arm64-v8a/libphira.so
+
+          mkdir -p android/app/src/main/assets
+          cp -R assets/. android/app/src/main/assets/
+
+          # 仓库里被 .gitignore 排除、但启动必需的资源
+          curl -fsSL --retry 3 --retry-delay 2 -o android/app/src/main/assets/font.ttf \
+            "https://github.com/notofonts/noto-cjk/raw/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf"
+          if command -v magick > /dev/null 2>&1; then
+            magick -size 1920x1080 gradient:'#1b1b2f'-'#162447' android/app/src/main/assets/background.jpg
+          else
+            convert -size 1920x1080 gradient:'#1b1b2f'-'#162447' android/app/src/main/assets/background.jpg
+          fi
+          ls -lh android/app/src/main/assets/font.ttf android/app/src/main/assets/background.jpg
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Assemble debug APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: phira-community-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

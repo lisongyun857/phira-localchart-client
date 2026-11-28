@@ -1,0 +1,9 @@
+# 由 CI 生成
+android/app/src/main/assets/
+android/app/src/main/jniLibs/
+
+# Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
