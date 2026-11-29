@@ -14,6 +14,8 @@ import android.util.Log;
 import android.view.View;
 import android.view.Surface;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager.LayoutParams;
 import android.view.SurfaceView;
 import android.view.SurfaceHolder;
@@ -22,11 +24,13 @@ import android.view.KeyEvent;
 import android.view.inputmethod.InputMethodManager;
 
 import android.content.Context;
+import android.graphics.Rect;
 
 import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.Collections;
 
 import quad_native.QuadNative;
 
@@ -78,53 +82,55 @@ class QuadSurface
     public boolean onTouch(View v, MotionEvent event) {
         int pointerCount = event.getPointerCount();
         int action = event.getActionMasked();
+        final long time = event.getEventTime();
 
         switch(action) {
         case MotionEvent.ACTION_MOVE: {
+            // 回放本帧内的历史采样点，让滑动/拖拽轨迹更细，判定与跟手性更好
+            int historySize = event.getHistorySize();
+            for (int h = 0; h < historySize; h++) {
+                final long ht = event.getHistoricalEventTime(h);
+                for (int i = 0; i < pointerCount; i++) {
+                    QuadNative.surfaceOnTouch(
+                        event.getPointerId(i), 0,
+                        event.getHistoricalX(i, h), event.getHistoricalY(i, h), ht);
+                }
+            }
             for (int i = 0; i < pointerCount; i++) {
-                final int id = event.getPointerId(i);
-                final float x = event.getX(i);
-                final float y = event.getY(i);
-                QuadNative.surfaceOnTouch(id, 0, x, y, event.getEventTime());
+                QuadNative.surfaceOnTouch(event.getPointerId(i), 0, event.getX(i), event.getY(i), time);
             }
             break;
         }
         case MotionEvent.ACTION_UP: {
-            final int id = event.getPointerId(0);
-            final float x = event.getX(0);
-            final float y = event.getY(0);
-            QuadNative.surfaceOnTouch(id, 1, x, y, event.getEventTime());
+            QuadNative.surfaceOnTouch(event.getPointerId(0), 1, event.getX(0), event.getY(0), time);
             break;
         }
         case MotionEvent.ACTION_DOWN: {
-            final int id = event.getPointerId(0);
-            final float x = event.getX(0);
-            final float y = event.getY(0);
-            QuadNative.surfaceOnTouch(id, 2, x, y, event.getEventTime());
+            QuadNative.surfaceOnTouch(event.getPointerId(0), 2, event.getX(0), event.getY(0), time);
             break;
         }
         case MotionEvent.ACTION_POINTER_UP: {
-            final int pointerIndex = event.getActionIndex();
-            final int id = event.getPointerId(pointerIndex);
-            final float x = event.getX(pointerIndex);
-            final float y = event.getY(pointerIndex);
-            QuadNative.surfaceOnTouch(id, 1, x, y, event.getEventTime());
+            final int index = event.getActionIndex();
+            // 先补发其他仍在按住的指针，避免这一帧丢失它们的状态造成断触
+            for (int i = 0; i < pointerCount; i++) {
+                if (i == index) continue;
+                QuadNative.surfaceOnTouch(event.getPointerId(i), 0, event.getX(i), event.getY(i), time);
+            }
+            QuadNative.surfaceOnTouch(event.getPointerId(index), 1, event.getX(index), event.getY(index), time);
             break;
         }
         case MotionEvent.ACTION_POINTER_DOWN: {
-            final int pointerIndex = event.getActionIndex();
-            final int id = event.getPointerId(pointerIndex);
-            final float x = event.getX(pointerIndex);
-            final float y = event.getY(pointerIndex);
-            QuadNative.surfaceOnTouch(id, 2, x, y, event.getEventTime());
+            final int index = event.getActionIndex();
+            for (int i = 0; i < pointerCount; i++) {
+                if (i == index) continue;
+                QuadNative.surfaceOnTouch(event.getPointerId(i), 0, event.getX(i), event.getY(i), time);
+            }
+            QuadNative.surfaceOnTouch(event.getPointerId(index), 2, event.getX(index), event.getY(index), time);
             break;
         }
         case MotionEvent.ACTION_CANCEL: {
             for (int i = 0; i < pointerCount; i++) {
-                final int id = event.getPointerId(i);
-                final float x = event.getX(i);
-                final float y = event.getY(i);
-                QuadNative.surfaceOnTouch(id, 3, x, y, event.getEventTime());
+                QuadNative.surfaceOnTouch(event.getPointerId(i), 3, event.getX(i), event.getY(i), time);
             }
             break;
         }
@@ -184,6 +190,8 @@ public class MainActivity extends Activity {
     public static MainActivity current;
 
     private QuadSurface view;
+    /** 当前是否处于沉浸式全屏，切回前台时用于恢复 */
+    private boolean fullScreen = true;
 
     static {
         try {
@@ -434,31 +442,73 @@ public class MainActivity extends Activity {
     }
 
     public void setFullScreen(final boolean fullscreen) {
+        fullScreen = fullscreen;
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                View decorView = getWindow().getDecorView();
+                Window window = getWindow();
+                View decorView = window.getDecorView();
 
                 if (fullscreen) {
-                    getWindow().setFlags(LayoutParams.FLAG_LAYOUT_NO_LIMITS, LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-                    getWindow().getAttributes().layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    window.setFlags(LayoutParams.FLAG_LAYOUT_NO_LIMITS, LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        getWindow().getAttributes().layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    }
                     if (Build.VERSION.SDK_INT >= 30) {
-                        getWindow().setDecorFitsSystemWindows(false);
+                        window.setDecorFitsSystemWindows(false);
+                        WindowInsetsController controller = window.getInsetsController();
+                        if (controller != null) {
+                            controller.hide(WindowInsets.Type.systemBars());
+                            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        }
                     } else {
                         decorView.setSystemUiVisibility(
                             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                                 | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
                     }
+                    excludeSystemGestures();
                 } else {
                     if (Build.VERSION.SDK_INT >= 30) {
-                        getWindow().setDecorFitsSystemWindows(true);
+                        window.setDecorFitsSystemWindows(true);
+                        WindowInsetsController controller = window.getInsetsController();
+                        if (controller != null) {
+                            controller.show(WindowInsets.Type.systemBars());
+                        }
                     } else {
                         decorView.setSystemUiVisibility(0);
                     }
                 }
             }
         });
+    }
+
+    /** 把游戏区域从系统手势（边缘返回等）中排除，避免多指时被系统抢走触摸 */
+    private void excludeSystemGestures() {
+        if (Build.VERSION.SDK_INT < 29 || view == null) {
+            return;
+        }
+        int w = view.getWidth();
+        int h = view.getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        try {
+            view.setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, w, h)));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 系统栏在切回前台时可能重新出现，重新应用沉浸式
+        if (hasFocus && fullScreen) {
+            setFullScreen(true);
+        }
     }
 
     public void showKeyboard(final boolean show) {
